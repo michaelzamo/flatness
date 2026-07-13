@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jolliffe-primo"
+version = "0.1.0"
+description = "Flatness tests for (rank) histograms via decomposition of the chi-square goodness-of-fit statistic (Jolliffe & Primo, 2008)"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.22",
+    "scipy>=1.8",
+    "dask[array]>=2023.1.0",
+    "polars>=0.20",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7.0"]
+
+[tool.setuptools.packages.find]
+include = ["jolliffe_primo*"]
