@@ -1,0 +1,5 @@
+jolliffe_primo.egg-info/
+build/
+jolliffe_primo/__pycache__
+jolliffe_primo/.contrasts.py.swp
+
