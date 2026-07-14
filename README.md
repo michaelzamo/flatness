@@ -57,6 +57,40 @@ cs = ContrastSet(["linear", my_shape], k=len(my_shape))
 result = chi2_decompose(counts, cs, expected=my_expected_counts)
 ```
 
+### Avertissement de correction Gram-Schmidt
+
+`ContrastSet` orthonormalise toujours les vecteurs de forme demandés
+dans l'ordre fourni (Gram-Schmidt) : si un vecteur n'est pas déjà
+orthogonal aux précédents, il est corrigé silencieusement... mais un
+`ContrastAdjustedWarning` est émis pour vous en avertir, avec la
+similarité cosinus / l'angle entre la forme demandée et la forme
+réellement testée :
+
+```python
+import warnings
+from jolliffe_primo import ContrastSet
+
+with warnings.catch_warnings(record=True) as w:
+    warnings.simplefilter("always")
+    ContrastSet(["ends", "v_shape"], k=16)  # ends et v_shape ne sont pas orthogonaux
+    # ContrastAdjustedWarning: Contrast 'v_shape' was not orthogonal to the
+    # earlier contrast(s) ['ends'] and was adjusted via Gram-Schmidt
+    # (cosine similarity ...: 0.8165, ~35.3° away from it).
+```
+
+L'ordre de la liste `shapes` détermine quel vecteur est corrigé (le
+dernier des deux non-orthogonaux). Réglable via `warn_tol` (défaut
+`1e-6`), ou désactivable avec `warn_tol=None`. Une fois la
+`ContrastSet` construite, `cs.L` contient les vecteurs réellement
+utilisés (orthonormés) — comparez-les à `describe_contrasts()` ou aux
+fonctions `*_contrast()` brutes pour voir ce qui a changé.
+
+`ContrastSet` corrige aussi, avec le même avertissement, tout vecteur
+d'entrée qui ne serait pas déjà un contraste valide (somme non nulle
+et/ou norme différente de 1) : il est d'abord centré (somme ramenée à
+zéro), puis renormalisé — en norme du vecteur *centré*, pas du vecteur
+d'origine, pour garantir une norme finale exactement 1.
+
 ## Passage à l'échelle
 
 - Toutes les opérations de `decomposition.py` sont vectorisées sur les

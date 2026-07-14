@@ -14,6 +14,7 @@ needed elsewhere in the package.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Callable, Sequence, Union
 
@@ -264,8 +265,41 @@ class ContrastCollinearityError(ValueError):
     resulting u_r / chi-square components."""
 
 
+class ContrastAdjustedWarning(UserWarning):
+    """Warned when a requested shape vector was not orthogonal to
+    earlier contrasts in the same `ContrastSet` and had to be adjusted
+    via Gram-Schmidt: the shape actually tested may differ from the
+    one you intended. See the warning message for how much it moved
+    (cosine similarity / angle with the originally requested vector)."""
+
+
 class ContrastSet:
     """An ordered, orthonormalised set of contrast vectors of length k.
+
+    Every requested vector is Gram-Schmidt orthogonalised against all
+    previously added vectors, *whether or not it was already
+    orthogonal to them*: its projection onto each earlier (orthonormal)
+    vector is subtracted before it is renormalised to unit length. If a
+    vector is already orthogonal to the earlier ones, this subtraction
+    is a no-op (zero projection) and the vector is kept as-is (up to
+    renormalisation). If it is not, it is corrected in place so that
+    the final set is truly orthonormal.
+
+    The only case this cannot resolve is when a vector is *exactly
+    collinear* with the subspace already spanned by earlier vectors:
+    after removing all projections nothing remains, and no direction
+    is left to turn into a new, independent contrast. That is the only
+    situation in which `ContrastCollinearityError` is raised; mere
+    non-orthogonality (e.g. Jolliffe & Primo note that `ends` and
+    `v_shape` are not mutually orthogonal) is corrected silently, not
+    rejected.
+
+    Also, if an input vector is not itself a proper contrast (its
+    components do not sum to zero and/or its L2 norm is not one), it
+    is first corrected (centered to zero-sum, then rescaled to unit
+    norm) before Gram-Schmidt is applied. This does not change the
+    "shape" (relative pattern) of the vector, only its offset and
+    scale. A `ContrastAdjustedWarning` is issued in this case too.
 
     Parameters
     ----------
@@ -274,17 +308,32 @@ class ContrastSet:
         and/or raw 1-D arrays of length k. Order matters: Gram-Schmidt
         is applied sequentially, so if two requested shapes are not
         mutually orthogonal, the *later* one in the list is the one
-        that gets adjusted (e.g. Jolliffe & Primo note that `ends`
-        and `v_shape` are not orthogonal to each other, but either
-        can be combined with `linear`).
+        that gets adjusted (e.g. `ends` combined with `v_shape`: the
+        second one in the list absorbs the correction, either can be
+        combined with `linear` without any adjustment since both are
+        already orthogonal to it).
     k:
         Number of bins/classes.
     tol:
         Norm threshold below which a vector is considered to have
-        collapsed onto the span of the previous ones.
+        collapsed onto the span of the previous ones (true
+        collinearity, not mere non-orthogonality).
+    warn_tol:
+        A `ContrastAdjustedWarning` is issued whenever a requested
+        shape's direction, after Gram-Schmidt, differs from its
+        originally requested direction by more than `warn_tol` in
+        cosine similarity (i.e. it was not already orthogonal to the
+        earlier shapes and had to be corrected). Set to `None` to
+        disable this check.
     """
 
-    def __init__(self, shapes: Sequence[ContrastLike], k: int, tol: float = 1e-8):
+    def __init__(
+        self,
+        shapes: Sequence[ContrastLike],
+        k: int,
+        tol: float = 1e-8,
+        warn_tol: float | None = 1e-6,
+    ):
         if k < 2:
             raise ValueError("k must be >= 2.")
         if len(shapes) == 0:
@@ -313,10 +362,26 @@ class ContrastSet:
                         f"expected ({k},)."
                     )
                 names.append(f"custom_{i}")
+            contrast_check_result = check_contrast(vec)
+            if not contrast_check_result.is_valid:
+                warnings.warn(
+                    f"Vector '{names[i]}' is not a contrast (components' sum: "
+                    f"{contrast_check_result.sum}, vector norm: "
+                    f"{contrast_check_result.norm}). It has been adjusted.",
+                    ContrastAdjustedWarning,
+                    stacklevel=2,
+                )
+                centered = vec - contrast_check_result.sum / len(vec)
+                vec = _unit_norm(centered)  # norm recomputed AFTER centering
             raw.append(vec)
 
         L = np.empty((len(raw), k), dtype=float)
         for r, vec in enumerate(raw):
+            raw_norm = np.linalg.norm(vec)
+            if raw_norm < tol:
+                raise ValueError(f"Contrast '{names[r]}' is the zero vector.")
+            requested_direction = vec / raw_norm
+
             v = vec.astype(float).copy()
             for s in range(r):
                 v -= np.dot(v, L[s]) * L[s]
@@ -328,6 +393,23 @@ class ContrastSet:
                     "Reorder the shapes, or drop one of them."
                 )
             L[r] = v / norm
+
+            if warn_tol is not None and r > 0:
+                cos_sim = float(np.dot(requested_direction, L[r]))
+                if abs(cos_sim - 1.0) > warn_tol:
+                    angle_deg = np.degrees(np.arccos(np.clip(abs(cos_sim), -1.0, 1.0)))
+                    warnings.warn(
+                        f"Contrast '{names[r]}' was not orthogonal to the earlier "
+                        f"contrast(s) {names[:r]} and was adjusted via Gram-Schmidt "
+                        f"(cosine similarity with the originally requested shape: "
+                        f"{cos_sim:.4f}, ~{angle_deg:.1f}\N{DEGREE SIGN} away from it). "
+                        "The shape actually tested for this component may therefore "
+                        "differ from what you intended; reorder the `shapes` list, "
+                        "or inspect the adjusted vector via `contrast_set.L` / "
+                        "`describe_contrasts`.",
+                        ContrastAdjustedWarning,
+                        stacklevel=2,
+                    )
 
         self.k = k
         self.names = names

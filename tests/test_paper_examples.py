@@ -5,6 +5,8 @@ exact statistics for two observed count vectors, which we reproduce
 here as a numerical regression test of the whole pipeline (contrasts,
 Gram-Schmidt, chi2_decompose).
 """
+import warnings
+
 import numpy as np
 import pytest
 
@@ -16,6 +18,7 @@ from jolliffe_primo import (
     is_contrast,
 )
 from jolliffe_primo.contrasts import (
+    ContrastAdjustedWarning,
     ends_contrast,
     linear_contrast,
     u_shape_contrast,
@@ -114,6 +117,79 @@ def test_v_shape_orthogonal_to_linear():
     np.testing.assert_allclose(gram, np.eye(2), atol=1e-10)
 
 
+def test_contrast_set_gram_schmidt_corrects_non_orthogonal_shapes():
+    # `ends` and `v_shape` are NOT mutually orthogonal (Jolliffe & Primo's
+    # own remark). ContrastSet must NOT raise: it should silently correct
+    # the second one via Gram-Schmidt, yielding a truly orthonormal basis.
+    k = 16
+    raw_dot = np.dot(
+        ends_contrast(k) / np.linalg.norm(ends_contrast(k)),
+        v_shape_contrast(k) / np.linalg.norm(v_shape_contrast(k)),
+    )
+    assert abs(raw_dot) > 1e-3  # sanity check: genuinely not orthogonal
+
+    cs = ContrastSet(["ends", "v_shape"], k)  # must not raise
+    gram = cs.L @ cs.L.T
+    np.testing.assert_allclose(gram, np.eye(2), atol=1e-10)
+
+    # the first vector (ends) is unaffected (nothing to project out yet)
+    np.testing.assert_allclose(cs.L[0], ends_contrast(k) / np.linalg.norm(ends_contrast(k)))
+    # the second vector (v_shape) was corrected: it differs from the raw one
+    raw_v = v_shape_contrast(k) / np.linalg.norm(v_shape_contrast(k))
+    assert not np.allclose(cs.L[1], raw_v)
+    # but it is still orthogonal to `ends` by construction
+    assert abs(np.dot(cs.L[1], cs.L[0])) < 1e-10
+
+
+def test_contrast_set_reversed_order_corrects_the_other_vector():
+    # swapping the order: now `ends` (added second) is the one corrected
+    k = 16
+    cs = ContrastSet(["v_shape", "ends"], k)
+    gram = cs.L @ cs.L.T
+    np.testing.assert_allclose(gram, np.eye(2), atol=1e-10)
+    raw_v = v_shape_contrast(k) / np.linalg.norm(v_shape_contrast(k))
+    np.testing.assert_allclose(cs.L[0], raw_v)
+    raw_ends = ends_contrast(k) / np.linalg.norm(ends_contrast(k))
+    assert not np.allclose(cs.L[1], raw_ends)
+
+
+def test_no_warning_when_shapes_already_orthogonal():
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        ContrastSet(["linear", "ends"], k=16)
+    adjusted = [w for w in record if issubclass(w.category, ContrastAdjustedWarning)]
+    assert len(adjusted) == 0
+
+
+def test_warning_when_gram_schmidt_adjusts_a_shape():
+    with pytest.warns(ContrastAdjustedWarning, match="v_shape"):
+        ContrastSet(["ends", "v_shape"], k=16)
+
+
+def test_warning_names_the_correct_shape_depending_on_order():
+    # the vector added *second* is the one that gets adjusted and warned about
+    with pytest.warns(ContrastAdjustedWarning, match="v_shape"):
+        ContrastSet(["ends", "v_shape"], k=16)
+    with pytest.warns(ContrastAdjustedWarning, match="ends"):
+        ContrastSet(["v_shape", "ends"], k=16)
+
+
+def test_warning_disabled_with_warn_tol_none():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ContrastAdjustedWarning)
+        # would raise if the warning fired; must NOT raise here
+        ContrastSet(["ends", "v_shape"], k=16, warn_tol=None)
+
+
+def test_warning_threshold_is_configurable():
+    # a very loose warn_tol should not fire even for a real correction
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        ContrastSet(["ends", "v_shape"], k=16, warn_tol=0.99)
+    adjusted = [w for w in record if issubclass(w.category, ContrastAdjustedWarning)]
+    assert len(adjusted) == 0
+
+
 def test_ends_and_v_shape_not_mutually_orthogonal_but_each_orthogonal_to_linear():
     k = 16
     ends = ends_contrast(k) / np.linalg.norm(ends_contrast(k))
@@ -132,3 +208,61 @@ def test_residual_df_and_pvalue_nan_when_saturated():
     result = chi2_decompose(np.array([15.0, 22.0, 28.0, 35.0]), cs)
     assert result.residual.df == 0
     assert np.isnan(result.residual.pvalue)
+
+
+# --------------------------------------------------------------------
+# ContrastSet: correcting a raw input vector that is not itself a
+# proper contrast (non-zero sum and/or non-unit norm)
+# --------------------------------------------------------------------
+
+def test_non_contrast_input_is_corrected_to_a_valid_contrast():
+    # sum=2 (not zero), norm=2 (not one): must be centered AND rescaled
+    # using the norm of the *centered* vector, not the original one.
+    k = 4
+    bad = np.array([2.0, 0.0, 0.0, 0.0])
+    with pytest.warns(ContrastAdjustedWarning, match="not a contrast"):
+        cs = ContrastSet([bad], k)
+    check = check_contrast(cs.L[0])
+    assert check.is_valid, check
+
+    # cross-check against the hand-derived correct value
+    expected_direction = bad - bad.mean()  # [1.5, -0.5, -0.5, -0.5]
+    expected = expected_direction / np.linalg.norm(expected_direction)
+    np.testing.assert_allclose(cs.L[0], expected)
+    # this is NOT what the buggy formula (dividing by the *original*
+    # norm instead of the centered one) would have produced:
+    buggy = expected_direction / np.linalg.norm(bad)
+    assert not np.allclose(cs.L[0], buggy)
+
+
+def test_non_zero_sum_only_input_is_corrected():
+    k = 5
+    bad = np.array([1.0, 1.0, 1.0, 1.0, 1.0]) + np.array([1.0, -1.0, 0.5, -0.3, 0.1])
+    # sum != 0 by construction (base is all-ones), norm != 1 in general
+    with pytest.warns(ContrastAdjustedWarning, match="not a contrast"):
+        cs = ContrastSet([bad], k)
+    assert check_contrast(cs.L[0]).is_valid
+
+
+def test_builtin_named_contrasts_do_not_trigger_not_a_contrast_warning():
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        ContrastSet(["linear", "ends"], k=16)
+    not_a_contrast_warnings = [
+        w for w in record if "not a contrast" in str(w.message)
+    ]
+    assert len(not_a_contrast_warnings) == 0
+
+
+def test_already_valid_custom_vector_is_not_flagged_as_non_contrast():
+    from jolliffe_primo.contrasts import _unit_norm
+
+    k = 6
+    already_valid = _unit_norm(np.array([1.0, -1.0, 0.0, 0.0, 0.0, 0.0]))
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        ContrastSet([already_valid], k)
+    not_a_contrast_warnings = [
+        w for w in record if "not a contrast" in str(w.message)
+    ]
+    assert len(not_a_contrast_warnings) == 0

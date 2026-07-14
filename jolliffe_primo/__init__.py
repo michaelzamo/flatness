@@ -13,6 +13,7 @@ forecasts. arXiv:2005.03540.
 """
 from .api import FlatnessTest, compare_decompositions, describe_contrasts
 from .contrasts import (
+    ContrastAdjustedWarning,
     ContrastCheck,
     ContrastCollinearityError,
     ContrastSet,
@@ -37,6 +38,7 @@ __version__ = "0.1.0"
 __all__ = [
     "ContrastSet",
     "ContrastCollinearityError",
+    "ContrastAdjustedWarning",
     "ContrastCheck",
     "check_contrast",
     "is_contrast",
