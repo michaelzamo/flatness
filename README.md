@@ -1,18 +1,19 @@
 # jolliffe_primo
 
-Tests de platitude d'histogrammes (rang, ou tout histogramme d'effectifs)
-par décomposition de la statistique du chi² en composantes orthogonales
-associées à des formes de déviation choisies (biais/tendance linéaire,
-sur/sous-dispersion aux extrémités ou en "V", convexité, "vague").
+Flatness tests for histograms (rank histograms, or any count
+histogram) via decomposition of the chi-square statistic into
+orthogonal components associated with chosen deviation shapes
+(linear bias/trend, over/under-dispersion at the ends or "V"-shaped,
+convexity, "wave").
 
-Références :
+References:
 - Jolliffe, I. T., & Primo, C. (2008). *Evaluating rank histograms using
   decompositions of the chi-square test statistic.* Monthly Weather
   Review, 136(6), 2133–2139.
 - Zamo, M., Bel, L., & Mestre, O. (2020). *Sequential aggregation of
   probabilistic forecasts — Application to wind speed ensemble
-  forecasts.* arXiv:2005.03540 (contraste "wave" et usage opérationnel
-  du test avec correction Benjamini-Hochberg).
+  forecasts.* arXiv:2005.03540 ("wave" contrast and operational use of
+  the test with Benjamini-Hochberg correction).
 
 ## Installation
 
@@ -20,51 +21,52 @@ Références :
 pip install -e .
 ```
 
-Dépendances : `numpy`, `scipy`, `dask[array]`, `polars`.
+Dependencies: `numpy`, `scipy`, `dask[array]`, `polars`. `xarray` is an
+optional extra (`pip install jolliffe_primo[xarray]` or
+`pip install xarray`) -- see the "xarray support" section below.
 
-## Démarrage rapide
+## Quick start
 
 ```python
 import numpy as np
 from jolliffe_primo import FlatnessTest, rank_histogram, pool_counts
 
-# 1. Histogramme de rangs à partir d'une prévision d'ensemble
+# 1. Rank histogram from an ensemble forecast
 #    obs: shape (n_loc, n_time) ; members: shape (n_loc, n_time, M)
 weights = rank_histogram(obs, members, tie_break="average")
-counts = pool_counts(weights, axis=1)  # un histogramme par point de grille
+counts = pool_counts(weights, axis=1)  # one histogram per grid point
 
-# 2. Test de platitude : biais (linéaire) + sur/sous-dispersion en V
+# 2. Flatness test: bias (linear) + V-shaped over/under-dispersion
 test = FlatnessTest(k=members.shape[-1] + 1, shapes=("linear", "v_shape"))
 result = test.fit(counts)
 
-result.T                                   # chi² global, shape (n_loc,)
-result.components["linear"].pvalue          # p-value du biais, par point
-result.residual.statistic                    # déviation non expliquée
-result.summary()                              # polars.DataFrame récapitulatif
+result.T                                   # overall chi2, shape (n_loc,)
+result.components["linear"].pvalue          # bias p-value, per location
+result.residual.statistic                    # unexplained deviation
+result.summary()                              # polars.DataFrame summary
 ```
 
-Pour un histogramme d'effectifs quelconque (pas nécessairement un
-histogramme de rangs), on saute juste l'étape 1 et on appelle
-`chi2_decompose` (ou `FlatnessTest.fit`) directement sur des comptages
-`(..., k)`, avec des contrastes personnalisés si besoin :
+For any count histogram (not necessarily a rank histogram), just skip
+step 1 and call `chi2_decompose` (or `FlatnessTest.fit`) directly on
+`(..., k)`-shaped counts, with custom contrasts if needed:
 
 ```python
 from jolliffe_primo import ContrastSet, chi2_decompose
 import numpy as np
 
-my_shape = np.array([...])  # vecteur de longueur k, sera orthonormalisé
+my_shape = np.array([...])  # vector of length k, will be orthonormalised
 cs = ContrastSet(["linear", my_shape], k=len(my_shape))
 result = chi2_decompose(counts, cs, expected=my_expected_counts)
 ```
 
-### Avertissement de correction Gram-Schmidt
+### Gram-Schmidt adjustment warning
 
-`ContrastSet` orthonormalise toujours les vecteurs de forme demandés
-dans l'ordre fourni (Gram-Schmidt) : si un vecteur n'est pas déjà
-orthogonal aux précédents, il est corrigé silencieusement... mais un
-`ContrastAdjustedWarning` est émis pour vous en avertir, avec la
-similarité cosinus / l'angle entre la forme demandée et la forme
-réellement testée :
+`ContrastSet` always orthonormalises the requested shape vectors in
+the order given (Gram-Schmidt): if a vector is not already orthogonal
+to the earlier ones, it is silently corrected... but a
+`ContrastAdjustedWarning` is raised to let you know, with the cosine
+similarity / angle between the requested shape and the shape actually
+tested:
 
 ```python
 import warnings
@@ -72,61 +74,108 @@ from jolliffe_primo import ContrastSet
 
 with warnings.catch_warnings(record=True) as w:
     warnings.simplefilter("always")
-    ContrastSet(["ends", "v_shape"], k=16)  # ends et v_shape ne sont pas orthogonaux
+    ContrastSet(["ends", "v_shape"], k=16)  # ends and v_shape are not orthogonal
     # ContrastAdjustedWarning: Contrast 'v_shape' was not orthogonal to the
     # earlier contrast(s) ['ends'] and was adjusted via Gram-Schmidt
     # (cosine similarity ...: 0.8165, ~35.3° away from it).
 ```
 
-L'ordre de la liste `shapes` détermine quel vecteur est corrigé (le
-dernier des deux non-orthogonaux). Réglable via `warn_tol` (défaut
-`1e-6`), ou désactivable avec `warn_tol=None`. Une fois la
-`ContrastSet` construite, `cs.L` contient les vecteurs réellement
-utilisés (orthonormés) — comparez-les à `describe_contrasts()` ou aux
-fonctions `*_contrast()` brutes pour voir ce qui a changé.
+The order of the `shapes` list determines which vector gets corrected
+(the later of the two non-orthogonal ones). Configurable via
+`warn_tol` (default `1e-6`), or disable it entirely with
+`warn_tol=None`. Once the `ContrastSet` is built, `cs.L` holds the
+vectors actually used (orthonormal) — compare them against
+`describe_contrasts()` or the raw `*_contrast()` functions to see
+what changed.
 
-`ContrastSet` corrige aussi, avec le même avertissement, tout vecteur
-d'entrée qui ne serait pas déjà un contraste valide (somme non nulle
-et/ou norme différente de 1) : il est d'abord centré (somme ramenée à
-zéro), puis renormalisé — en norme du vecteur *centré*, pas du vecteur
-d'origine, pour garantir une norme finale exactement 1.
+`ContrastSet` also corrects, with the same warning, any input vector
+that is not itself a valid contrast (non-zero sum and/or norm
+different from 1): it is first centered (sum brought back to zero),
+then rescaled — using the norm of the *centered* vector, not the
+original one, to guarantee a final norm of exactly 1.
 
-## Passage à l'échelle
+## xarray support (optional)
 
-- Toutes les opérations de `decomposition.py` sont vectorisées sur les
-  axes précédant l'axe des bins (dernier axe) : un seul appel traite
-  simultanément des milliers de points de grille / échéances.
-- Support natif de `dask.array` : passez des `counts`/`expected` en
-  `dask.array.Array` pour paralléliser/chunker le calcul (l'axe des
-  bins doit rester en un seul chunk).
-- `benjamini_hochberg` permet de contrôler le taux de fausses
-  découvertes lors de tests multiples (un test par point de grille,
-  échéance, etc.), comme dans Zamo et al. (2020).
+If `xarray` is installed, every public function (`rank_histogram`,
+`pool_counts`, `chi2_decompose`/`FlatnessTest.fit`,
+`benjamini_hochberg`) automatically recognises `xr.DataArray` input
+and preserves all dimensions/coordinates other than the bin/ensemble
+one -- no separate API to learn:
+
+```python
+import xarray as xr
+from jolliffe_primo import FlatnessTest, rank_histogram, pool_counts, benjamini_hochberg
+
+# obs: (location, time) ; members: (location, time, member) -- with real coords
+weights = rank_histogram(obs_xr, members_xr, tie_break="average", axis="member")
+counts = pool_counts(weights, axis="time")           # -> dims (location, bin)
+
+test = FlatnessTest(k=members_xr.sizes["member"] + 1, shapes=("linear", "v_shape"))
+result = test.fit(counts)                              # bin_dim="bin" by default
+
+result.T                          # xr.DataArray, dims=(location,), coords preserved
+result.components["linear"].pvalue # idem
+result.summary()                    # polars.DataFrame with lat/lon/... as real columns
+result.to_dataset()                  # native xr.Dataset (T, <shape>_statistic, ...)
+
+reject, qvalues = benjamini_hochberg(result.components["linear"].pvalue, alpha=0.01)
+flagged = result.T["location"].values[reject.values]     # reject is also an xr.DataArray
+```
+
+Notes:
+- `axis`/`bin_dim` accept dimension **names** (not just positions) for
+  xarray input: e.g. `rank_histogram(..., axis="member")`,
+  `FlatnessTest.fit(counts, bin_dim="rank")` if your bin dimension
+  isn't called `"bin"`.
+- `xr.DataArray` wrapping a `dask.array` works too (chunked
+  computation, same as plain dask input); `tie_break="random"` is then
+  reproducible but chunking-dependent -- use `tie_break="average"` for
+  a fully deterministic result.
+- `DecompositionResult.to_dataset()` requires xarray-backed results
+  (raises `TypeError` otherwise); `.summary()` works for both, but
+  expands dimensions into real columns only for xarray-backed results.
+- xarray is never a hard dependency: without it installed, everything
+  above simply isn't reachable (no `xr.DataArray` can exist to trigger
+  it), and the rest of the package is completely unaffected.
+
+## Scalability
+
+- All operations in `decomposition.py` are vectorised over the axes
+  preceding the bin axis (last axis): a single call handles thousands
+  of grid points / lead times at once.
+- Native `dask.array` support: pass `counts`/`expected` as
+  `dask.array.Array` to parallelise/chunk the computation (the bin
+  axis must remain a single chunk).
+- `benjamini_hochberg` controls the false discovery rate across
+  multiple tests (one test per grid point, lead time, etc.), as in
+  Zamo et al. (2020).
 
 ## Structure
 
 ```
 jolliffe_primo/
-├── contrasts.py       # vecteurs de contraste nommés + ContrastSet
-├── rankhist.py         # histogramme de rangs (avec gestion des ex-aequo)
-├── decomposition.py    # cœur : chi2_decompose (numpy + dask)
+├── contrasts.py       # named contrast vectors + ContrastSet
+├── rankhist.py         # rank histogram (with tie handling)
+├── decomposition.py    # core: chi2_decompose (numpy + dask)
 ├── results.py          # DecompositionResult / ComponentResult
 ├── api.py               # FlatnessTest, compare_decompositions
-└── multitest.py         # Benjamini-Hochberg (implémentation interne)
+├── multitest.py          # Benjamini-Hochberg (internal implementation)
+└── xr_compat.py           # optional xarray layer (lazy-imported)
 
 tests/
-├── test_paper_examples.py  # validation numérique exacte contre le papier
-└── test_core.py             # histogramme de rangs, dask, batching, BH
+├── test_paper_examples.py  # exact numerical validation against the paper
+├── test_core.py             # rank histogram, dask, batching, BH
+└── test_xarray.py            # xarray layer (skipped if xarray absent)
 
 examples/
-└── end_to_end.py            # simulation complète + détection de biais
+└── end_to_end.py            # full simulation + bias detection (numpy + xarray)
 ```
 
 ## Validation
 
-`tests/test_paper_examples.py` reproduit exactement l'exemple numérique
-de la Section 2 de Jolliffe & Primo (2008, k=4) : T=8.72, u₁²=8.712,
-u₂²=0 pour le premier cas ; T=6.80, u₁²=0.032, u₂²=6.76 pour le second.
+`tests/test_paper_examples.py` exactly reproduces the numerical example
+from Section 2 of Jolliffe & Primo (2008, k=4): T=8.72, u₁²=8.712,
+u₂²=0 for the first case; T=6.80, u₁²=0.032, u₂²=6.76 for the second.
 
 ```bash
 pytest tests/ -v
