@@ -10,10 +10,11 @@ References:
 - Jolliffe, I. T., & Primo, C. (2008). *Evaluating rank histograms using
   decompositions of the chi-square test statistic.* Monthly Weather
   Review, 136(6), 2133–2139.
-- Zamo, M., Bel, L., & Mestre, O. (2020). *Sequential aggregation of
-  probabilistic forecasts — Application to wind speed ensemble
-  forecasts.* arXiv:2005.03540 ("wave" contrast and operational use of
-  the test with Benjamini-Hochberg correction).
+- Zamo, Michaël, Liliane Bel, and Olivier Mestre. "Sequential aggregation
+  of probabilistic forecasts—Application to wind speed ensemble
+  forecasts." *Journal of the Royal Statistical Society Series C:
+  Applied Statistics* 70.1 (2021): 202–225 ("wave" contrast and
+  operational use of the test with Benjamini-Hochberg correction).
 
 ## Installation
 
@@ -148,7 +149,7 @@ Notes:
   axis must remain a single chunk).
 - `benjamini_hochberg` controls the false discovery rate across
   multiple tests (one test per grid point, lead time, etc.), as in
-  Zamo et al. (2020).
+  Zamo et al. (2021).
 
 ## Structure
 
