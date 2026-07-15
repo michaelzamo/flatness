@@ -3,8 +3,9 @@
 Formulas for "linear" (bias/trend), "ends" (over/under-dispersion),
 "v_shape" and "u_shape" (convexity) follow Jolliffe & Primo (2008,
 Mon. Wea. Rev., Appendix A and Table A1). The "wave" contrast follows
-Zamo, Bel & Mestre (2020, arXiv:2005.03540), built by Gram-Schmidt of
-a sine wave against the linear (slope) contrast.
+Zamo, Bel & Mestre (2021, J. R. Stat. Soc. Series C, 70.1: 202-225),
+built by Gram-Schmidt of a sine wave against the linear (slope)
+contrast.
 
 All built-in contrasts are, by construction, orthogonal to the
 constant vector (they sum to zero), so they live directly in the
@@ -232,7 +233,7 @@ def u_shape_contrast(k: int) -> np.ndarray:
 
 
 def wave_contrast(k: int) -> np.ndarray:
-    """"Tilde"-shaped deviation (Zamo, Bel & Mestre 2020): a sine wave
+    """"Tilde"-shaped deviation (Zamo, Bel & Mestre 2021): a sine wave
     made orthogonal to the linear contrast via Gram-Schmidt."""
     if k < 4:
         raise ValueError("Wave contrast requires k >= 4.")

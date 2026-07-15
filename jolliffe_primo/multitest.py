@@ -1,12 +1,13 @@
 """Multiple-testing correction, implemented internally (no statsmodels
 dependency), following Benjamini & Hochberg (1995) — used e.g. by Zamo,
-Bel & Mestre (2020) to control the false discovery rate across the many
+Bel & Mestre (2021) to control the false discovery rate across the many
 rank-histogram flatness tests run at each grid point / lead time."""
 from __future__ import annotations
 
 import numpy as np
 
 from ._array_utils import compute as _compute
+from ._array_utils import is_xarray
 
 
 def benjamini_hochberg(pvalues, alpha: float = 0.05):
@@ -18,6 +19,9 @@ def benjamini_hochberg(pvalues, alpha: float = 0.05):
         Array-like of p-values, any shape. May be a dask array (it is
         materialized: multiple-testing correction is inherently a
         global operation over all tests, not embarrassingly parallel).
+        May also be an `xr.DataArray` (if xarray is installed): the
+        outputs are then returned as `xr.DataArray` too, with the same
+        dimensions/coordinates, for direct use as a mask.
         NaNs are ignored: excluded from the ranking, and returned as
         (False, NaN) in the outputs.
     alpha:
@@ -25,12 +29,22 @@ def benjamini_hochberg(pvalues, alpha: float = 0.05):
 
     Returns
     -------
-    reject : np.ndarray[bool], same shape as `pvalues`
+    reject : same type as `pvalues` (bool)
         True where the null hypothesis is rejected at level `alpha`.
-    pvalues_adjusted : np.ndarray[float], same shape as `pvalues`
+    pvalues_adjusted : same type as `pvalues` (float)
         BH-adjusted p-values (q-values): reject == (pvalues_adjusted <= alpha),
         wherever pvalues_adjusted is not NaN.
     """
+    if is_xarray(pvalues):
+        materialized = _compute(pvalues)  # xr.DataArray, numpy-backed
+        reject_arr, adj_arr = _benjamini_hochberg_array(materialized.data, alpha=alpha)
+        return materialized.copy(data=reject_arr), materialized.copy(data=adj_arr)
+    return _benjamini_hochberg_array(pvalues, alpha=alpha)
+
+
+def _benjamini_hochberg_array(pvalues, alpha: float = 0.05):
+    """Pure numpy/dask implementation; see `benjamini_hochberg` for the
+    public, dispatching entry point."""
     if not (0.0 < alpha <= 1.0):
         raise ValueError("alpha must be in (0, 1].")
 

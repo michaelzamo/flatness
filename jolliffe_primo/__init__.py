@@ -7,9 +7,10 @@ Jolliffe, I. T., & Primo, C. (2008). Evaluating rank histograms using
 decompositions of the chi-square test statistic. Monthly Weather
 Review, 136(6), 2133-2139.
 
-Zamo, M., Bel, L., & Mestre, O. (2020). Sequential aggregation of
-probabilistic forecasts - Application to wind speed ensemble
-forecasts. arXiv:2005.03540.
+Zamo, Michaël, Liliane Bel, and Olivier Mestre. "Sequential aggregation
+of probabilistic forecasts—Application to wind speed ensemble
+forecasts." Journal of the Royal Statistical Society Series C:
+Applied Statistics 70.1 (2021): 202-225.
 """
 from .api import FlatnessTest, compare_decompositions, describe_contrasts
 from .contrasts import (
@@ -32,6 +33,13 @@ from .decomposition import chi2_decompose
 from .multitest import benjamini_hochberg
 from .rankhist import pool_counts, rank_histogram
 from .results import ComponentResult, DecompositionResult
+
+try:
+    from .xr_compat import chi2_decompose_xr, pool_counts_xr, rank_histogram_xr
+
+    _HAS_XARRAY = True
+except ImportError:
+    _HAS_XARRAY = False
 
 __version__ = "0.1.0"
 
@@ -60,3 +68,6 @@ __all__ = [
     "compare_decompositions",
     "benjamini_hochberg",
 ]
+
+if _HAS_XARRAY:
+    __all__ += ["rank_histogram_xr", "pool_counts_xr", "chi2_decompose_xr"]

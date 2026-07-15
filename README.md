@@ -151,6 +151,58 @@ Notes:
   multiple tests (one test per grid point, lead time, etc.), as in
   Zamo et al. (2021).
 
+## Correcting across several shapes at once
+
+`benjamini_hochberg` has no notion of "shape": it applies the
+correction globally to every element of whatever array you pass it
+(flattened internally, then reshaped back). To control the FDR
+*jointly* across several shapes (e.g. `linear` and `v_shape`) rather
+than separately for each, stack their p-values into a single array
+before calling it:
+
+```python
+import numpy as np
+from jolliffe_primo import benjamini_hochberg
+
+pvals_linear = result.components["linear"].pvalue    # shape (n_loc,)
+pvals_vshape = result.components["v_shape"].pvalue     # shape (n_loc,)
+
+stacked = np.stack([pvals_linear, pvals_vshape], axis=0)  # shape (2, n_loc)
+reject, qvalues = benjamini_hochberg(stacked, alpha=0.01)   # joint correction
+
+reject_linear, reject_vshape = reject[0], reject[1]
+```
+
+With xarray, `xr.concat` does the same while keeping coordinates:
+
+```python
+import xarray as xr
+from jolliffe_primo import benjamini_hochberg
+
+pvals = xr.concat(
+    [result.components["linear"].pvalue, result.components["v_shape"].pvalue],
+    dim=xr.DataArray(["linear", "v_shape"], dims="shape", name="shape"),
+)
+reject, qvalues = benjamini_hochberg(pvals, alpha=0.01)  # dims=(shape, location)
+reject_linear = reject.sel(shape="linear")
+```
+
+**Interpretation matters here, and it's a methodological choice, not
+a technical detail:**
+- **Joint correction** (one call on the stacked shapes, as above)
+  controls the FDR over the whole `n_locations × n_shapes` family of
+  tests taken together. More conservative (more tests -> stricter
+  thresholds), and appropriate if you treat `linear` and `v_shape` as
+  two facets of the same underlying question ("is this histogram flat,
+  under any of these deviation shapes?").
+- **Separate correction per shape** (one `benjamini_hochberg` call per
+  shape, as in the xarray example above) controls the FDR
+  independently within each shape's family of tests. Less conservative
+  per shape, but does not guarantee joint control across shapes.
+
+There is no universally correct choice -- it depends on what you
+consider "the family of tests" to be in your study.
+
 ## Structure
 
 ```

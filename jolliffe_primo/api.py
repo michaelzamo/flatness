@@ -6,7 +6,7 @@ from typing import Sequence
 import numpy as np
 import polars as pl
 
-from ._array_utils import is_dask
+from ._array_utils import is_dask, is_xarray
 from .contrasts import ContrastLike, ContrastSet, check_contrast, get_contrast, known_contrasts
 from .decomposition import chi2_decompose
 from .results import DecompositionResult
@@ -64,8 +64,10 @@ class FlatnessTest:
     def __init__(self, k: int, shapes: Sequence[ContrastLike] = ("linear", "v_shape")):
         self.contrasts = ContrastSet(shapes, k)
 
-    def fit(self, counts, expected=None) -> DecompositionResult:
-        return chi2_decompose(counts, self.contrasts, expected=expected)
+    def fit(self, counts, expected=None, bin_dim: str = "bin") -> DecompositionResult:
+        """Decompose `counts` (numpy, dask, or -- if xarray is
+        installed -- `xr.DataArray` with a `bin_dim` dimension)."""
+        return chi2_decompose(counts, self.contrasts, expected=expected, bin_dim=bin_dim)
 
     def __repr__(self) -> str:
         return f"FlatnessTest(k={self.contrasts.k}, shapes={self.contrasts.names})"
@@ -85,6 +87,8 @@ def compare_decompositions(
     ----------
     counts:
         A single histogram, array-like of shape (k,) (not batched).
+        May be an `xr.DataArray` of shape (k,); its coordinates are
+        not preserved (this function always returns a flat table).
     decompositions:
         Mapping from a label to a sequence of contrast shapes, e.g.
         {"decomp_A": ["linear", "ends"], "decomp_B": ["linear", "v_shape"]}.
@@ -99,6 +103,8 @@ def compare_decompositions(
     label (`<label>_statistic`, `<label>_pvalue`). Cells are null
     where a shape doesn't apply to a given decomposition.
     """
+    if is_xarray(counts):
+        counts = counts.values
     counts_arr = np.asarray(counts, dtype=float)
     if counts_arr.ndim != 1:
         raise ValueError(

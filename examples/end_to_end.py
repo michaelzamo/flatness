@@ -53,3 +53,33 @@ cmp = compare_decompositions(
 )
 print("\ncompare_decompositions() for one biased location:")
 print(cmp)
+
+
+# --- 6) same workflow, but with xarray input: dims/coords are preserved
+#        automatically end to end (requires xarray to be installed) ---
+try:
+    import xarray as xr
+
+    obs_xr = xr.DataArray(
+        obs, dims=["location", "time"], coords={"location": np.arange(n_loc), "time": np.arange(n_time)}
+    )
+    members_xr = xr.DataArray(
+        members,
+        dims=["location", "time", "member"],
+        coords={"location": np.arange(n_loc), "time": np.arange(n_time)},
+    )
+    weights_xr = rank_histogram(obs_xr, members_xr, tie_break="average", axis="member")
+    counts_xr = pool_counts(weights_xr, axis="time")  # -> dims (location, bin)
+
+    result_xr = test.fit(counts_xr)  # same FlatnessTest instance as above
+    print("\nxarray path — result.T is an xr.DataArray with 'location' preserved:")
+    print(result_xr.T)
+
+    reject_xr, _ = benjamini_hochberg(result_xr.components["linear"].pvalue, alpha=0.01)
+    flagged_locations = result_xr.T["location"].values[reject_xr.values]
+    print("\nFlagged locations (xarray path):", flagged_locations.tolist())
+
+    print("\nresult_xr.to_dataset() — native xr.Dataset:")
+    print(result_xr.to_dataset())
+except ImportError:
+    print("\n(xarray not installed -- skipping the xarray section of this example)")

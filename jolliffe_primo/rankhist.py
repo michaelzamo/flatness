@@ -2,15 +2,17 @@
 
 Fully vectorised (no scatter loops): for each observation, a weight
 vector over the k = M+1 rank bins is computed via broadcasting only,
-so it works transparently on numpy and dask arrays.
+so it works transparently on numpy and dask arrays. xr.DataArray
+input (if xarray is installed) is dispatched to `xr_compat`, which
+preserves dimension/coordinate metadata end to end.
 """
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 import numpy as np
 
-from ._array_utils import get_array_namespace, is_dask
+from ._array_utils import get_array_namespace, is_dask, is_xarray
 
 
 def rank_histogram(
@@ -18,18 +20,23 @@ def rank_histogram(
     members,
     tie_break: Literal["random", "average"] = "random",
     seed: Optional[int] = None,
-    axis: int = -1,
+    axis: Union[int, str] = -1,
+    bin_dim: str = "bin",
 ):
     """Compute per-observation rank-bin weights for ensemble forecasts.
 
     Parameters
     ----------
     obs:
-        Verifying observations, array-like of shape (...,).
+        Verifying observations, array-like of shape (...,). May be an
+        `xr.DataArray` (if xarray is installed), in which case
+        `members` must be one too.
     members:
         Ensemble member values, array-like of shape (..., M) with the
-        ensemble dimension at position `axis` (default: last axis);
-        leading dimensions must match `obs.shape`.
+        ensemble dimension at position `axis`; leading dimensions must
+        match `obs.shape`. If `obs`/`members` are `xr.DataArray`,
+        `members` must have all of `obs`'s dimensions plus the
+        ensemble dimension.
     tie_break:
         How to handle exact ties between the observation and one or
         more members:
@@ -37,22 +44,54 @@ def rank_histogram(
             fractionally across all tied rank positions.
           - "random": draws one of the tied rank positions uniformly
             at random (classic approach, e.g. Hamill 2001);
-            reproducible via `seed`.
+            reproducible via `seed`. For dask- or xarray+dask-backed
+            input, this draws independently per chunk using `seed` as
+            a base seed: reproducible, but chunking-dependent. Use
+            "average" for a fully deterministic, chunk-independent
+            result.
     seed:
         Seed for the random tie-break. Ignored if tie_break="average".
     axis:
-        Axis of `members` holding the ensemble dimension.
+        Axis of `members` holding the ensemble dimension. An int
+        position for numpy/dask input; either an int position or a
+        dimension name (str) for `xr.DataArray` input.
+    bin_dim:
+        Name to give the new rank-bin dimension in the output, used
+        only when `obs`/`members` are `xr.DataArray` (ignored for
+        numpy/dask input).
 
     Returns
     -------
-    weights : ndarray or dask.array, shape (*obs.shape, k), k = M + 1
-        `weights[..., r]` is the weight assigned to rank bin r for
-        each observation. Not pooled: use `pool_counts` (or your own
-        `.sum(axis=...)`) to obtain actual bin counts, optionally
-        keeping some batch axes (e.g. a spatial axis) un-pooled to get
-        one rank histogram per grid point, directly usable by
-        `chi2_decompose`.
+    weights : ndarray, dask.array, or xr.DataArray, shape (*obs.shape, k)
+        `weights[..., r]` (or `weights.isel({bin_dim: r})` for xarray
+        input) is the weight assigned to rank bin r for each
+        observation. Not pooled: use `pool_counts` to obtain actual
+        bin counts, optionally keeping some batch axes/dims (e.g. a
+        spatial one) un-pooled to get one rank histogram per grid
+        point, directly usable by `chi2_decompose`.
     """
+    if is_xarray(obs) or is_xarray(members):
+        if not (is_xarray(obs) and is_xarray(members)):
+            raise TypeError(
+                "obs and members must both be xr.DataArray, or neither "
+                f"(got {type(obs)} and {type(members)})."
+            )
+        from .xr_compat import rank_histogram_xr
+
+        member_dim = axis if isinstance(axis, str) else members.dims[axis]
+        return rank_histogram_xr(
+            obs, members, member_dim=member_dim, bin_dim=bin_dim, tie_break=tie_break, seed=seed
+        )
+    if not isinstance(axis, int):
+        raise TypeError(
+            f"axis must be an int for numpy/dask input, got {type(axis)}."
+        )
+    return _rank_histogram_array(obs, members, tie_break=tie_break, seed=seed, axis=axis)
+
+
+def _rank_histogram_array(obs, members, tie_break="random", seed=None, axis=-1):
+    """Pure numpy/dask implementation; see `rank_histogram` for the
+    public, dispatching entry point."""
     xp = get_array_namespace(members) if is_dask(members) else get_array_namespace(obs)
     members = xp.moveaxis(members, axis, -1)
     if members.shape[:-1] != obs.shape:
@@ -94,21 +133,32 @@ def rank_histogram(
     return weights
 
 
-def pool_counts(weights, axis=None):
+def pool_counts(weights, axis=None, bin_dim: str = "bin"):
     """Pool per-observation rank weights (from `rank_histogram`) into
     bin counts.
 
     Parameters
     ----------
     weights:
-        Array of shape (..., k) as returned by `rank_histogram`.
+        Array of shape (..., k) as returned by `rank_histogram`, or an
+        `xr.DataArray` with a `bin_dim` dimension.
     axis:
-        Axis or tuple of axes to sum over. Defaults to all axes except
-        the last (i.e. a single pooled histogram of shape (k,)). Pass
-        a subset (e.g. only a "time" axis, keeping a "location" axis)
-        to get one histogram per remaining batch element, directly
-        usable by `chi2_decompose`.
+        Axis (or axes) to sum over. For numpy/dask `weights`: an int
+        or tuple of ints, defaulting to all axes except the last (a
+        single pooled histogram of shape (k,)). For `xr.DataArray`
+        `weights`: a dimension name or sequence of names, defaulting
+        to every dimension except `bin_dim`. Pass a subset (e.g. only
+        a "time" axis/dim, keeping a "location" one) to get one
+        histogram per remaining batch element, directly usable by
+        `chi2_decompose`.
+    bin_dim:
+        Name of the bin dimension, used only when `weights` is an
+        `xr.DataArray` (ignored for numpy/dask input).
     """
+    if is_xarray(weights):
+        from .xr_compat import pool_counts_xr
+
+        return pool_counts_xr(weights, dim=axis, bin_dim=bin_dim)
     ndim = weights.ndim
     if axis is None:
         axis = tuple(range(ndim - 1))
